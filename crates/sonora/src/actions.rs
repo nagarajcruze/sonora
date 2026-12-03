@@ -40,6 +40,8 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &Hide, cx: &mut App| cx.hide());
     cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
+    #[cfg(windows)]
+    cx.on_action(|_: &input::ToggleMiniPlayer, cx: &mut App| crate::mini_bar::toggle(cx));
 
     cx.on_window_closed(move |cx, _| {
         if !cx.windows().is_empty() {
