@@ -42,7 +42,9 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
     #[cfg(windows)]
-    cx.on_action(|_: &input::ToggleMiniPlayer, cx: &mut App| crate::mini_bar::toggle(cx));
+    // An action runs inside the window it came from, which cannot be closed or read from there,
+    // so the swap waits until the click is done.
+    cx.on_action(|_: &input::ToggleMiniPlayer, cx: &mut App| cx.defer(crate::mini_bar::toggle));
 
     cx.on_window_closed(move |cx, _| {
         if !cx.windows().is_empty() {

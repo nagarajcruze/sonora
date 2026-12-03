@@ -212,7 +212,7 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
         })
 }
 
-fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let on = playback.read(cx).shown_shuffle(cx);
     let live = playback.read(cx).shown_listen_mode(cx).live();
@@ -236,7 +236,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let repeat = playback.read(cx).shown_repeat(cx);
     let live = playback.read(cx).shown_listen_mode(cx).live();
@@ -267,7 +267,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let queue = playback.read(cx).shown_queue(cx);
     let sections = &queue.sections;
     // a lone station has nowhere to go back to, since going back never restarts one
@@ -294,7 +294,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let enabled = playback.read(cx).can_next(cx);
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();

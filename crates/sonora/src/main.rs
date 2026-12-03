@@ -358,6 +358,9 @@ fn show_window(cx: &mut App) {
             open_window(cx);
         }
     }
+    // The main window stands in for the mini player, so the bar goes once the window is back.
+    #[cfg(windows)]
+    mini_bar::close(cx);
     cx.activate(true);
 }
 
