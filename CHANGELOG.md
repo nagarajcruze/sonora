@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
 - Reorder the songs of your own YouTube Music playlists by dragging them.
 - Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
+- On Windows, the mini player button in the title bar docks a slim player along the top of the screen, where it stays above other apps and maximised windows make room for it.
 
 ### Changed
 

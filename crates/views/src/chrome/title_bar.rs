@@ -20,7 +20,7 @@ use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
 use i18n::t;
-use input::Refresh;
+use input::{Refresh, ToggleMiniPlayer};
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
 use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
 
@@ -645,6 +645,9 @@ impl Render for TitleBar {
                         .when(navigation, |this| this.child(end).child(self.account(cx)))
                         .when_some(sidebar_right, |this, open| {
                             this.child(self.lyrics_toggle(open, cx))
+                        })
+                        .when(navigation && cfg!(target_os = "windows"), |this| {
+                            this.child(mini_player_button())
                         }),
                 )
             })
@@ -751,6 +754,24 @@ fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
             .into_any_element(),
         None => WindowControls::new(leading).into_any_element(),
     }
+}
+
+/// The button that swaps the window for the mini player docked along the top of the screen.
+fn mini_player_button() -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Button::new("mini-player-open")
+                .ghost()
+                .small()
+                .icon("icons/minimize.svg")
+                .tooltip("mini-player")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleMiniPlayer), cx)),
+        )
 }
 
 /// Runs the title bar's double-click action. macOS performs the action set in System Settings;

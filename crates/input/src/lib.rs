@@ -45,6 +45,7 @@ actions!(
         PowerbarQueue,
         SearchQueue,
         ShowMembers,
+        ToggleMiniPlayer,
         CloseWindow,
         MinimizeWindow,
         ZoomWindow,
