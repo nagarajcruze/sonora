@@ -1,17 +1,19 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, rems};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, relative, rems};
 use i18n::t;
 use input::ToggleMiniPlayer;
 use state::{Playback, Sonora};
 use ui::{ActiveTheme as _, Button};
 
 use crate::chrome::Timeline;
-use crate::shared::transport::{like, transport};
+use crate::shared::transport::{like, next, previous, repeat, shuffle, toggle};
 
-/// The playing track's title and artists take this many rems, so a long title leaves the seek bar
-/// its room.
-const DETAILS_WIDTH: f32 = 16.;
+/// The seek bar and its clocks take this many rems, and the playing track gets the rest of the
+/// strip.
+const SEEK_WIDTH: f32 = 18.;
+/// The most of the track's room its title takes, so the artists give way first but always show.
+const TITLE_SHARE: f32 = 0.7;
 
 /// The mini player: the whole window is one strip of the playback controls, the playing track
 /// and the seek bar, which the app docks along the top of the screen in place of the main
@@ -58,13 +60,14 @@ impl Render for MiniBar {
             .text_color(theme.foreground)
             .border_b_1()
             .border_color(theme.border)
+            .child(controls(&self.playback, cx))
+            .child(now_playing(&self.playback, cx))
             .child(
                 div()
                     .flex_none()
-                    .child(transport(&self.playback, false, cx)),
+                    .w(rems(SEEK_WIDTH))
+                    .child(self.timeline.clone()),
             )
-            .child(now_playing(&self.playback, cx))
-            .child(div().flex_1().min_w_0().child(self.timeline.clone()))
             .child(
                 Button::new("mini-player-leave")
                     .ghost()
@@ -78,9 +81,28 @@ impl Render for MiniBar {
     }
 }
 
+/// The player bar's buttons with the skips and play together first, then shuffle, repeat and the
+/// heart, the order a strip read from the left wants.
+fn controls(playback: &Entity<Playback>, cx: &App) -> impl IntoElement {
+    let track = playback.read(cx).shown_track(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(previous(playback, false, cx))
+        .child(toggle(playback, false, false, cx))
+        .child(next(playback, false, cx))
+        .child(shuffle(playback, false, cx))
+        .child(repeat(playback, false, cx))
+        .when(track.is_some(), |this| {
+            this.child(like(track.as_ref(), playback, cx))
+        })
+}
+
 /// The playing track on one line, as the strip has no room for the player bar's two: the title,
-/// then its artists in the muted colour, then the heart. Each part truncates on its own, so the
-/// heart always shows.
+/// then its artists in the muted colour. The title takes what it needs up to its share and the
+/// artists truncate first.
 fn now_playing(playback: &Entity<Playback>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let track = playback.read(cx).shown_track(cx);
@@ -94,17 +116,17 @@ fn now_playing(playback: &Entity<Playback>, cx: &App) -> AnyElement {
 
     div()
         .flex()
-        .flex_none()
+        .flex_1()
         .items_center()
         .gap_2()
-        .w(rems(DETAILS_WIDTH))
         .min_w_0()
         .child(
             div()
                 .id("mini-player-title")
                 .role(Role::Label)
                 .aria_value(title.clone())
-                .min_w_0()
+                .flex_none()
+                .max_w(relative(TITLE_SHARE))
                 .truncate()
                 .child(title),
         )
@@ -120,9 +142,6 @@ fn now_playing(playback: &Entity<Playback>, cx: &App) -> AnyElement {
                     .text_size(theme.text(ui::Text::Small))
                     .child(artists),
             )
-        })
-        .when(track.is_some(), |this| {
-            this.child(like(track.as_ref(), playback, cx))
         })
         .into_any_element()
 }

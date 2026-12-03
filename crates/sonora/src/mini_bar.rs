@@ -1,5 +1,6 @@
 //! The mini player docked along the top of the screen, the way the taskbar docks along the
-//! bottom. Entering it minimises the main window and leaving it brings that window back.
+//! bottom. Entering it closes the main window into the tray, and anything that shows the main
+//! window again, the bar's own button or the tray, closes the bar.
 //!
 //! Windows calls such a window an app bar: the shell takes its strip out of the work area, so a
 //! maximised window of any app stops below it instead of under it. The window is a GPUI pop-up,
@@ -47,15 +48,25 @@ struct Open {
 impl Global for Open {}
 
 /// Swaps the main window for the mini player, or the mini player back for the main window.
+/// Showing the main window closes the bar, so leaving is only showing it.
 pub fn toggle(cx: &mut App) {
-    match cx.try_global::<Open>().map(|open| open.window) {
-        Some(window) => leave(window, cx),
-        None => enter(cx),
+    match cx.has_global::<Open>() {
+        true => crate::show_window(cx),
+        false => enter(cx),
     }
 }
 
-/// Opens the mini player along the top of the main window's screen and minimises the main
-/// window.
+/// Closes the mini player when it is open, which gives its strip back.
+pub fn close(cx: &mut App) {
+    if let Some(window) = cx.try_global::<Open>().map(|open| open.window) {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+}
+
+/// Opens the mini player along the top of the main window's screen and closes the main window
+/// into the tray, the way close to tray does, so the bar is all that shows.
 fn enter(cx: &mut App) {
     let Some(main) = crate::main_window(cx) else {
         return;
@@ -124,17 +135,7 @@ fn enter(cx: &mut App) {
         _closed: closed,
         _quit: quit,
     });
-    main.update(cx, |_, window, _| window.minimize_window())
-        .ok();
-}
-
-/// Brings the main window back, then closes the mini player, so Sonora never sits without a
-/// window in between.
-fn leave(window: AnyWindowHandle, cx: &mut App) {
-    crate::show_window(cx);
-    window
-        .update(cx, |_, window, _| window.remove_window())
-        .ok();
+    main.update(cx, |_, window, _| window.remove_window()).ok();
 }
 
 /// Registers the window as an app bar `height` logical pixels tall and places it.
