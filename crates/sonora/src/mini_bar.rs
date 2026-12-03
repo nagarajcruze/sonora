@@ -25,8 +25,9 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WM_ACTIVATE,
-    WM_APP, WM_DPICHANGED, WM_NCDESTROY, WM_WINDOWPOSCHANGED,
+    HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetWindowPos, WM_ACTIVATE, WM_APP, WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_WINDOWPOSCHANGED,
 };
 
 /// The message the shell sends the bar when the work area or a full-screen app changes. GPUI
@@ -85,6 +86,8 @@ fn enter(cx: &mut App) {
         },
         |window, cx| {
             window.set_rem_size(cx.theme().font_size);
+            // Windows 11 rounds every window, which would leave the screen showing at the ends.
+            crate::set_corner_preference(window, ui::Rounding::Square);
             cx.new(|cx| MiniBar::new(playback, cx))
         },
     );
@@ -100,7 +103,10 @@ fn enter(cx: &mut App) {
     else {
         return log::error!("mini player: the window has no handle to dock");
     };
-    dock(hwnd, height);
+    // Docking resizes the window, and GPUI drops a resize that arrives while the app is busy, as
+    // it is while this click is handled. The bar would keep its first size and draw blank until
+    // clicked, so it docks once the click is done.
+    cx.spawn(async move |_| dock(hwnd, height)).detach();
 
     let id = window.window_id();
     let closed = cx.on_window_closed(move |cx, closed| {
@@ -191,7 +197,8 @@ fn place(hwnd: HWND, tall: usize) {
             top,
             right - left,
             bottom - top,
-            SWP_NOACTIVATE,
+            // Has Windows ask the window for its frame again, which the subclass answers with none.
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
     }
     .ok();
@@ -242,6 +249,10 @@ unsafe extern "system" fn subclass(
                 }
                 return LRESULT(0);
             }
+            // Windows gives a GPUI pop-up a thin frame on the left, right and bottom, which would
+            // leave an empty band between the bar and the windows below it. The bar has no frame,
+            // so the whole window is drawn.
+            WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
             WM_ACTIVATE => {
                 SHAppBarMessage(ABM_ACTIVATE, &mut appbar(hwnd));
             }
