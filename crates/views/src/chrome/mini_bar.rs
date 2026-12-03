@@ -1,17 +1,16 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{Context, Entity, Pixels, Point, Window, div};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, rems};
 use i18n::t;
 use input::ToggleMiniPlayer;
 use state::{Playback, Sonora};
 use ui::{ActiveTheme as _, Button};
 
 use crate::chrome::Timeline;
-use crate::shared::now_playing::track_details;
-use crate::shared::transport::transport;
+use crate::shared::transport::{like, transport};
 
-/// The playing track's title and artists take this many rems, as the player bar's do beside
-/// its cover, so a long title leaves the seek bar its room.
+/// The playing track's title and artists take this many rems, so a long title leaves the seek bar
+/// its room.
 const DETAILS_WIDTH: f32 = 16.;
 
 /// The mini player: the whole window is one strip of the playback controls, the playing track
@@ -34,9 +33,6 @@ impl MiniBar {
         timeline.update(cx, |timeline, cx| timeline.spread(None, true, cx));
         Self { playback, timeline }
     }
-
-    /// The strip has no track menu, so a right click on the title does nothing.
-    fn no_menu(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 impl Render for MiniBar {
@@ -47,7 +43,6 @@ impl Render for MiniBar {
             Sonora::global(cx).settings.read(cx).font(),
             i18n::language() == i18n::Language::Persian,
         );
-        let track = self.playback.read(cx).shown_track(cx);
 
         div()
             .id("mini-bar")
@@ -68,12 +63,7 @@ impl Render for MiniBar {
                     .flex_none()
                     .child(transport(&self.playback, false, cx)),
             )
-            .child(
-                track_details(track.as_ref(), &self.playback, false, Self::no_menu, cx)
-                    .flex_none()
-                    .w(gpui::rems(DETAILS_WIDTH))
-                    .min_w_0(),
-            )
+            .child(now_playing(&self.playback, cx))
             .child(div().flex_1().min_w_0().child(self.timeline.clone()))
             .child(
                 Button::new("mini-player-leave")
@@ -86,4 +76,53 @@ impl Render for MiniBar {
                     }),
             )
     }
+}
+
+/// The playing track on one line, as the strip has no room for the player bar's two: the title,
+/// then its artists in the muted colour, then the heart. Each part truncates on its own, so the
+/// heart always shows.
+fn now_playing(playback: &Entity<Playback>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let track = playback.read(cx).shown_track(cx);
+    let (title, artists) = match &track {
+        Some(track) => (
+            SharedString::from(track.name.clone()),
+            Some(SharedString::from(track.artists.clone())).filter(|artists| !artists.is_empty()),
+        ),
+        None => (t!("player-nothing-playing"), None),
+    };
+
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .w(rems(DETAILS_WIDTH))
+        .min_w_0()
+        .child(
+            div()
+                .id("mini-player-title")
+                .role(Role::Label)
+                .aria_value(title.clone())
+                .min_w_0()
+                .truncate()
+                .child(title),
+        )
+        .when_some(artists, |this, artists| {
+            this.child(
+                div()
+                    .id("mini-player-artists")
+                    .role(Role::Label)
+                    .aria_value(artists.clone())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .text_size(theme.text(ui::Text::Small))
+                    .child(artists),
+            )
+        })
+        .when(track.is_some(), |this| {
+            this.child(like(track.as_ref(), playback, cx))
+        })
+        .into_any_element()
 }
