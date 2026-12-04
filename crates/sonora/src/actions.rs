@@ -45,6 +45,9 @@ pub fn register(lingers: bool, cx: &mut App) {
     // An action runs inside the window it came from, which cannot be closed or read from there,
     // so the swap waits until the click is done.
     cx.on_action(|_: &input::ToggleMiniPlayer, cx: &mut App| cx.defer(crate::mini_bar::toggle));
+    // Showing the main window closes the bar, and asking twice changes nothing.
+    #[cfg(windows)]
+    cx.on_action(|_: &input::LeaveMiniPlayer, cx: &mut App| cx.defer(crate::show_window));
 
     cx.on_window_closed(move |cx, _| {
         if !cx.windows().is_empty() {

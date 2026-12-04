@@ -98,6 +98,11 @@ impl Confirm {
         cx.global::<Installed>().0.clone()
     }
 
+    /// Whether a question is waiting for an answer.
+    pub(crate) fn asking(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn ask(kind: Kind, apply: impl FnOnce(&mut App) + 'static, cx: &mut App) {
         let confirm = Self::entity(cx);
         confirm.update(cx, |this, cx| {
