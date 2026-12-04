@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 - On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
 - On Windows, the mini player button in the title bar docks a slim player along the top of the screen, where it stays above other apps and maximised windows make room for it.
+- On Windows, the mini player's lyrics and queue buttons open them in a panel that hangs below the bar.
 
 ### Changed
 

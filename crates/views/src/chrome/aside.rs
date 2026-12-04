@@ -364,6 +364,9 @@ pub(crate) struct Aside {
     /// The last pin while it has not landed yet, cleared once it does.
     queue_pin: Option<Pinned>,
     titled: bool,
+    /// Whether the panel stands in a window of its own, with no workspace or player bar around
+    /// it to keep clear of.
+    alone: bool,
     /// How far above the panel's bottom its scrollbars end, clear of the fullscreen corner.
     bar_clearance: Pixels,
     aiming: bool,
@@ -496,6 +499,7 @@ impl Aside {
             anchor: true,
             queue_pin: None,
             titled: true,
+            alone: false,
             bar_clearance: Pixels::ZERO,
             aiming: false,
             rested: None,
@@ -540,6 +544,12 @@ impl Aside {
 
     pub(crate) fn strip(&mut self) {
         self.titled = false;
+    }
+
+    /// Lays the panel out for a window of its own, as the mini player's is: titled like the
+    /// sidebar, but with no player bar over its foot.
+    pub(crate) fn alone(&mut self) {
+        self.alone = true;
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -1236,18 +1246,19 @@ impl Aside {
             .collect()
     }
 
-    /// Places floating controls the way every sidebar does in the workspace, or above the
-    /// fullscreen transport.
+    /// Places floating controls the way every sidebar does in the workspace, above the
+    /// fullscreen transport, or at the foot of a panel in a window of its own.
     fn raised(&self, perch: Div, cx: &App) -> Div {
-        match self.titled {
-            true => Chrome::sidebar_perch(perch, cx),
-            false => perch.bottom_16(),
+        match (self.titled, self.alone) {
+            (true, true) => perch,
+            (true, false) => Chrome::sidebar_perch(perch, cx),
+            (false, _) => perch.bottom_16(),
         }
     }
 
     /// Only workspace asides sit behind the player bar; fullscreen keeps its own clearance.
     fn bottom(&self, cx: &App) -> Pixels {
-        match self.titled {
+        match self.titled && !self.alone {
             true => Chrome::bottom(cx),
             false => Pixels::ZERO,
         }
@@ -2566,7 +2577,9 @@ impl Render for Aside {
                                         };
                                         // Beside a floating island the rows fade out at the foot
                                         // as the page does. The fullscreen queue keeps its own.
-                                        let island = self.titled && PlayerBar::floating(window, cx);
+                                        let island = self.titled
+                                            && !self.alone
+                                            && PlayerBar::floating(window, cx);
                                         let under = match island {
                                             true => under.max(cx.theme().metrics.inset),
                                             false => under,

@@ -38,7 +38,7 @@ impl SidebarRight {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = Sonora::global(cx).settings.clone();
-        let width = px(settings.read(cx).sidebar_right_width()).clamp(MIN_WIDTH, MAX_WIDTH);
+        let width = Self::chosen_width(cx);
         let open = settings.read(cx).sidebar_right_open();
         let tab = settings.read(cx).sidebar_right_tab();
         // the shared view starts on the queue while the members are what shows
@@ -76,6 +76,12 @@ impl SidebarRight {
             slides: 0,
             entrance: None,
         }
+    }
+
+    /// How wide the listener last left the sidebar, within its limits.
+    pub(crate) fn chosen_width(cx: &App) -> Pixels {
+        let width = Sonora::global(cx).settings.read(cx).sidebar_right_width();
+        px(width).clamp(MIN_WIDTH, MAX_WIDTH)
     }
 
     pub(crate) fn is_open(&self) -> bool {

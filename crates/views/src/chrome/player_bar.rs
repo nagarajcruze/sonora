@@ -322,18 +322,8 @@ impl PlayerBar {
         };
 
         let button = move |id: &'static str, icon: &'static str, hint: &'static str, side| {
-            let showing = open && tab == side;
-
-            Button::new(id)
-                .ghost()
-                .small()
-                .icon(icon)
+            panel_button(id, icon, open && tab == side, &theme)
                 .tooltip_above(hint)
-                .selected(showing)
-                .tint(match showing {
-                    true => theme.foreground,
-                    false => theme.muted_foreground,
-                })
                 .on_click(move |_, window, cx| {
                     let action: Box<dyn gpui::Action> = match side {
                         SideTab::Queue => Box::new(ToggleQueue),
@@ -1309,5 +1299,24 @@ fn under_line<E: Styled + FluentBuilder>(element: E, opened: Option<f32>) -> E {
         .opacity((1. - opened.unwrap_or_default()).clamp(0., 1.))
         .when(opened.is_some_and(|open| open >= 1.), |this| {
             this.invisible()
+        })
+}
+
+/// A button that opens a side panel, the lyrics or the queue, lit while `showing` it. The caller
+/// adds the tooltip and what a click does.
+pub(crate) fn panel_button(
+    id: &'static str,
+    icon: &'static str,
+    showing: bool,
+    theme: &ui::Theme,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(icon)
+        .selected(showing)
+        .tint(match showing {
+            true => theme.foreground,
+            false => theme.muted_foreground,
         })
 }
