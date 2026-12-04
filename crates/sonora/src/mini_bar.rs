@@ -1,21 +1,29 @@
 //! The mini player docked along the top of the screen, the way the taskbar docks along the
 //! bottom. Entering it closes the main window into the tray, and anything that shows the main
-//! window again, the bar's own button or the tray, closes the bar.
+//! window again, the bar's own button or the tray, closes the bar. Its close button closes it the
+//! way the main window's close button closes that: Sonora stays in the tray, or quits when close to
+//! tray is off.
 //!
 //! Windows calls such a window an app bar: the shell takes its strip out of the work area, so a
 //! maximised window of any app stops below it instead of under it. The window is a GPUI pop-up,
 //! which Windows already keeps above other windows and out of Alt+Tab. This module registers it
 //! with the shell, keeps it where the shell says, and gives the strip back when it closes or
-//! Sonora quits, since a strip left registered stays empty until Explorer restarts.
+//! Sonora quits, since a strip left registered stays empty until Explorer restarts. The bar is too
+//! short to hold a tooltip, so each one opens below it in a window of its own.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Global, Pixels, Subscription, WindowBounds,
-    WindowKind, WindowOptions, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Global, Pixels, SharedString, Size,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, size,
 };
 use state::Sonora;
 use ui::ActiveTheme as _;
-use views::MiniBar;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use views::{BarTip, MiniBar};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -26,9 +34,10 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowPos, WM_ACTIVATE, WM_APP, WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_WINDOWPOSCHANGED,
+    GWL_STYLE, GetCursorPos, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos,
+    WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_DPICHANGED, WM_NCDESTROY, WM_WINDOWPOSCHANGED,
+    WS_CAPTION, WS_POPUP,
 };
 
 /// The message the shell sends the bar when the work area or a full-screen app changes. GPUI
@@ -37,6 +46,11 @@ const CALLBACK: u32 = WM_APP + 1;
 const SUBCLASS: usize = 1;
 /// The DPI of a screen at 100% scale, which a window's DPI is measured against.
 const BASE_DPI: u32 = 96;
+/// The bar's height in lines of its text: one line, with a little room for the progress line
+/// along its foot, so the strip takes as little of the screen as it can.
+const LINES: f32 = 1.7;
+/// How often a tooltip looks whether the pointer has left its button.
+const WATCH: Duration = Duration::from_millis(100);
 
 /// The open mini player, kept so the toggle can close it.
 struct Open {
@@ -75,7 +89,7 @@ fn enter(cx: &mut App) {
         .update(cx, |_, window, cx| window.display(cx))
         .ok()
         .flatten();
-    let height = cx.theme().metrics.title_bar;
+    let height = (cx.theme().font_size * LINES).round();
     let bounds = display.as_ref().map(|display| {
         let screen = display.bounds();
         WindowBounds::Windowed(Bounds::new(screen.origin, size(screen.size.width, height)))
@@ -120,6 +134,7 @@ fn enter(cx: &mut App) {
     cx.spawn(async move |_| dock(hwnd, height)).detach();
 
     let id = window.window_id();
+    ui::float_tooltips(id, open_tip, cx);
     let closed = cx.on_window_closed(move |cx, closed| {
         if closed == id {
             cx.remove_global::<Open>();
@@ -149,7 +164,151 @@ fn dock(hwnd: HWND, height: Pixels) {
     if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, tall) }.as_bool() {
         log::warn!("mini player: cannot follow the shell's notifications");
     }
+    uncaption(hwnd);
     place(hwnd, tall);
+}
+
+/// Opens one of the bar's tooltips below the button it belongs to, in a window of its own, since
+/// the bar is too short to hold it. `host` is the button's bounds on screen. The window opens
+/// hidden and shows once it is fitted to the tooltip, which it is laid out for as it opens. It
+/// returns how to fade the tooltip out and close it.
+fn open_tip(
+    text: SharedString,
+    host: Bounds<Pixels>,
+    bar: &mut Window,
+    cx: &mut App,
+) -> Option<ui::CloseTip> {
+    let display = bar.display(cx)?;
+    let measured = Rc::new(Cell::new(Size::default()));
+    let tip: WindowHandle<BarTip> = cx
+        .open_window(
+            WindowOptions {
+                show: false,
+                focus: false,
+                kind: WindowKind::PopUp,
+                titlebar: None,
+                is_movable: false,
+                is_resizable: false,
+                is_minimizable: false,
+                window_background: WindowBackgroundAppearance::Transparent,
+                display_id: Some(display.id()),
+                app_id: Some(crate::assets::app_id().into()),
+                ..Default::default()
+            },
+            |window, cx| {
+                // The bubble rounds its own corners over the clear window.
+                crate::set_corner_preference(window, ui::Rounding::Square);
+                cx.new(|_| BarTip::new(text, measured.clone()))
+            },
+        )
+        .inspect_err(|error| log::warn!("mini player: cannot open a tooltip: {error:#}"))
+        .ok()?;
+    let hwnd = tip
+        .update(cx, |_, window, _| crate::raw_handle(window))
+        .ok()
+        .flatten()
+        .map(HWND)?;
+
+    // Centred under the button, and moved in from the screen's edge rather than past it.
+    let Size { width, height } = measured.get();
+    let screen = display.bounds();
+    let left = (host.center().x - width / 2.)
+        .min(screen.right() - width)
+        .max(screen.left());
+    let top = host.bottom() + ui::TOOLTIP_OFFSET;
+    let scale = bar.scale_factor();
+    let at = |value: Pixels| (value * scale).as_f32().round() as i32;
+    let span = |value: Pixels| (value * scale).as_f32().ceil() as i32;
+    let rect = RECT {
+        left: at(left),
+        top: at(top),
+        right: at(left) + span(width),
+        bottom: at(top) + span(height),
+    };
+    let button = RECT {
+        left: at(host.left()),
+        top: at(host.top()),
+        right: at(host.right()),
+        bottom: at(host.bottom()),
+    };
+    // Showing resizes the window, and GPUI drops a resize that arrives while the app is busy, as
+    // it is while the tooltip is built. It shows once that is done, unless it has hidden by then.
+    // The bar sees the pointer only while it is over the bar, so the screen's own pointer is
+    // watched to fade the tooltip as soon as it leaves the button, wherever it goes.
+    cx.spawn(async move |cx| {
+        if tip.update(cx, |_, _, _| ()).is_err() {
+            return;
+        }
+        show_tip(hwnd, rect);
+        loop {
+            cx.background_executor().timer(WATCH).await;
+            if !pointer_over(button) {
+                tip.update(cx, |tip, window, cx| tip.leave(window, cx)).ok();
+                return;
+            }
+            if tip.update(cx, |_, _, _| ()).is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    Some(Box::new(move |cx| {
+        tip.update(cx, |tip, window, cx| tip.leave(window, cx)).ok();
+    }))
+}
+
+/// Whether the pointer is inside `rect`, in physical pixels on the screen. A pointer Windows
+/// cannot place, as behind the lock screen, counts as elsewhere.
+fn pointer_over(rect: RECT) -> bool {
+    let mut at = POINT::default();
+    let placed = unsafe { GetCursorPos(&mut at) }.is_ok();
+    placed && (rect.left..rect.right).contains(&at.x) && (rect.top..rect.bottom).contains(&at.y)
+}
+
+/// Shows a tooltip's window at `rect`, above every other window, without taking the focus.
+fn show_tip(hwnd: HWND, rect: RECT) {
+    uncaption(hwnd);
+    let RECT {
+        left,
+        top,
+        right,
+        bottom,
+    } = rect;
+    // The window opens on the main screen, and moving it onto a screen of another scale has GPUI
+    // size it the way Windows suggests. It moves while still hidden, so that happens out of
+    // sight, then shows at its own size, set once more in case the scale only changes as it shows.
+    let hidden = SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    let shown = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    for flags in [hidden, shown, shown] {
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                left,
+                top,
+                right - left,
+                bottom - top,
+                flags,
+            )
+        }
+        .ok();
+    }
+}
+
+/// Gives the window the plain pop-up style of app bars and tooltips. Windows gives the overlapped
+/// window GPUI opens a caption and a frame, and keeps a captioned window at least a title bar tall
+/// whatever it is asked, which would draw the bar taller than its strip and over the windows
+/// below it. A pop-up has no frame and takes any height. The change applies at the window's next
+/// move with `SWP_FRAMECHANGED`.
+fn uncaption(hwnd: HWND) {
+    unsafe {
+        let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_STYLE,
+            ((style & !WS_CAPTION) | WS_POPUP).0 as isize,
+        );
+    }
 }
 
 /// Gives the bar's strip back to the work area. Doing it twice is harmless.
@@ -198,7 +357,7 @@ fn place(hwnd: HWND, tall: usize) {
             top,
             right - left,
             bottom - top,
-            // Has Windows ask the window for its frame again, which the subclass answers with none.
+            // Applies the pop-up style `dock` gave the window, which drops the caption's frame.
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
     }
@@ -250,10 +409,6 @@ unsafe extern "system" fn subclass(
                 }
                 return LRESULT(0);
             }
-            // Windows gives a GPUI pop-up a thin frame on the left, right and bottom, which would
-            // leave an empty band between the bar and the windows below it. The bar has no frame,
-            // so the whole window is drawn.
-            WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
             WM_ACTIVATE => {
                 SHAppBarMessage(ABM_ACTIVATE, &mut appbar(hwnd));
             }

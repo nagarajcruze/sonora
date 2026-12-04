@@ -1,7 +1,8 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, Window, deferred, div, px, relative,
+    App, Context, Entity, MouseUpEvent, Pixels, ScrollEvent, SharedString, Window, deferred, div,
+    px, relative,
 };
 use i18n::t;
 use state::Playback;
@@ -32,6 +33,13 @@ pub(crate) struct RisingVolume {
     slider: ScrubberState,
 }
 
+/// The level shown over the mute button, in a row too short to hold it over the thumb. It fades
+/// in as the pointer reaches the slider and out, as it last read, once the pointer leaves.
+#[derive(IntoElement)]
+struct LevelOnButton {
+    bubble: Option<(f32, SharedString)>,
+}
+
 impl RisingVolume {
     pub(crate) fn new(id: &'static str) -> Self {
         Self {
@@ -58,6 +66,24 @@ impl RisingVolume {
         self.over_button = false;
         self.over_zone = false;
         self.over_panel = false;
+    }
+}
+
+impl RenderOnce for LevelOnButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let shown = ui::fade_bubble("volume-level", self.bubble, window, cx);
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(shown, |this, (_, text, opacity)| {
+                // Narrower at its sides than over the thumb, so even "100%" stays within the
+                // button and clear of the slider.
+                this.child(ui::bubble_pill(text, &theme).px_1().opacity(opacity))
+            })
     }
 }
 
@@ -91,12 +117,15 @@ pub(crate) fn turn_volume<V: VolumeHost>(
 
 /// The mute button with a horizontal slider `width` wide beside it, for a place with room for
 /// one. `slider` is the host's own, `over` is where the pointer hovers the slider if it does,
-/// and the drag shares `RisingVolume::held` with the slider that rises.
+/// and the drag shares `RisingVolume::held` with the slider that rises. `on_button` shows the
+/// level over the mute button instead of over the thumb, for a row too short to hold the bubble
+/// clear of the thumb it would hide. The button is not wanted while the slider is in use.
 pub(crate) fn volume_slider<V: VolumeHost>(
     slider: &ScrubberState,
     over: Option<f32>,
     held: bool,
     width: Pixels,
+    on_button: bool,
     playback: &Entity<Playback>,
     cx: &mut Context<V>,
 ) -> gpui::Stateful<gpui::Div> {
@@ -107,6 +136,26 @@ pub(crate) fn volume_slider<V: VolumeHost>(
     // Hover and drag alike show the current level over the thumb, not the level under the
     // pointer the way the seek bar shows a time.
     let bubble = (over.is_some() || held).then(|| (level, percent(level)));
+    let (over_thumb, over_button) = match on_button {
+        true => (None, bubble),
+        false => (bubble, None),
+    };
+    let mute = Button::new("volume")
+        .ghost()
+        .small()
+        // Gives way in a row shorter than the button, such as the mini player.
+        .max_h_full()
+        .icon(volume_icon(level))
+        .snapping()
+        .tooltip_above(match muted {
+            true => "player-unmute",
+            false => "player-mute",
+        })
+        .tint(theme.muted_foreground)
+        .on_click(cx.listener(move |this: &mut V, _, _, cx| {
+            this.playback()
+                .update(cx, |playback, cx| playback.toggle_muted(cx));
+        }));
 
     div()
         .id("player-volume")
@@ -117,22 +166,20 @@ pub(crate) fn volume_slider<V: VolumeHost>(
         .items_center()
         .gap_1()
         .on_scroll(cx.listener(turn_volume))
-        .child(
-            Button::new("volume")
-                .ghost()
-                .small()
-                .icon(volume_icon(level))
-                .snapping()
-                .tooltip_above(match muted {
-                    true => "player-unmute",
-                    false => "player-mute",
+        .child(match on_button {
+            true => div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(mute)
+                .child(LevelOnButton {
+                    bubble: over_button,
                 })
-                .tint(theme.muted_foreground)
-                .on_click(cx.listener(move |this: &mut V, _, _, cx| {
-                    this.playback()
-                        .update(cx, |playback, cx| playback.toggle_muted(cx));
-                })),
-        )
+                .into_any_element(),
+            false => mute.into_any_element(),
+        })
         .child(
             div().w(width).flex_none().child(
                 Scrubber::new(slider, level)
@@ -140,7 +187,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
                     .value(percent(level))
                     .colors(theme.progress_bar, empty, theme.foreground)
                     .lift(VOLUME_BUBBLE_LIFT)
-                    .when_some(bubble, |this, (at, text)| this.bubble(at, text))
+                    .when_some(over_thumb, |this, (at, text)| this.bubble(at, text))
                     .on_move(cx.listener(|this: &mut V, fraction: &f32, _, cx| {
                         let level = *fraction;
                         this.volume().held = true;

@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Clearing the search in a song list scrolls back to the song you picked.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
+- The time bubble over the progress line and the volume bubble fade in and out instead of popping up.
 
 ### Fixed
 

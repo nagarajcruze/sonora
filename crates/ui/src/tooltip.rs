@@ -6,23 +6,31 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, ElementTooltip,
-    EntityId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
-    LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style, StyledText, TooltipId, Window,
-    anchored, canvas, div, point, px,
+    Anchor, AnyElement, AnyView, App, Bounds, Context, DispatchPhase, Display, ElementId,
+    ElementTooltip, EntityId, Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style,
+    StyledText, TooltipId, Window, WindowId, anchored, canvas, div, point, px,
 };
 
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
 
 const MARGIN: Pixels = px(8.);
-const OFFSET: Pixels = px(6.);
+/// How far a tooltip stands off the element it belongs to.
+pub const OFFSET: Pixels = px(6.);
 /// How long the pointer rests on an element before a perched tooltip shows. Long enough that
 /// a pointer pausing on its way to a click raises none.
 const DELAY: Duration = Duration::from_millis(800);
 /// How wide a tooltip grows before its words wrap onto another line, so a long description
 /// reads as a short paragraph rather than a strip across the window.
 const MAX_WIDTH: Pixels = px(280.);
+
+/// Puts away a tooltip shown in a window of its own, the way the window's opener chose.
+pub type CloseTip = Box<dyn FnOnce(&mut App)>;
+
+/// Opens a tooltip in a window of its own: it is handed the tooltip's text and its element's bounds
+/// on screen, and returns how to close the window it opened.
+type OpenTip = dyn Fn(SharedString, Bounds<Pixels>, &mut Window, &mut App) -> Option<CloseTip>;
 
 /// Where a tooltip sits relative to the element that owns it.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -78,6 +86,20 @@ pub struct ClippedTip {
     tooltip_id: Option<TooltipId>,
     hitbox: Hitbox,
 }
+
+/// The window whose tooltips show in windows of their own, and how to open those.
+// shortcut: one such window at a time, which is all the mini player needs; key them by window
+// once a second one wants it.
+struct Floating {
+    window: WindowId,
+    open: Rc<OpenTip>,
+}
+
+impl Global for Floating {}
+
+/// Stands in its window for a tooltip shown in a window of its own. It draws nothing, and closes
+/// that window once the tooltip hides and lets it go.
+struct Stand;
 
 /// Places a tooltip bubble centred against its host, on the preferred side when the window has
 /// room there and on the other side otherwise, and keeps it inside the window margin.
@@ -242,23 +264,12 @@ impl Element for ClippedText {
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.theme();
         let follow = self.perch == Perch::Follow;
-        let bubble = div()
-            .max_w(MAX_WIDTH)
-            .px_2()
-            .py_1()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_size(theme.text(Text::Small))
-            .text_color(theme.popover_foreground)
-            .child(match self.raw {
-                true => self.text.clone(),
-                false => i18n::lookup(&self.text, None),
-            })
-            .when(follow, |this| this.child(tracker(cx.entity_id())));
+        let text = match self.raw {
+            true => self.text.clone(),
+            false => i18n::lookup(&self.text, None),
+        };
+        let bubble = bubble(text, cx).when(follow, |this| this.child(tracker(cx.entity_id())));
 
         match follow {
             true => anchored()
@@ -274,6 +285,12 @@ impl Render for Tooltip {
             }
             .into_any_element(),
         }
+    }
+}
+
+impl Render for Stand {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
     }
 }
 
@@ -369,6 +386,65 @@ impl Element for Beside {
     }
 }
 
+/// Shows the perched tooltips of `window` in windows that `open` opens, for a window too short to
+/// hold them, such as a strip docked along the screen's edge. `open` is handed a tooltip's text and
+/// its element's bounds on screen and returns how to close the window it opened, which runs when
+/// the tooltip hides. gpui lets go of a hidden tooltip only two frames later, which an idle window
+/// may not draw for a long while, so the opener also closes it once the pointer leaves the element.
+pub fn float_tooltips(
+    window: WindowId,
+    open: impl Fn(SharedString, Bounds<Pixels>, &mut Window, &mut App) -> Option<CloseTip> + 'static,
+    cx: &mut App,
+) {
+    cx.set_global(Floating {
+        window,
+        open: Rc::new(open),
+    });
+}
+
+/// The bubble a tooltip shows its text in, inside the window it belongs to or in one of its own.
+pub fn bubble(text: SharedString, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    div()
+        .max_w(MAX_WIDTH)
+        .px_2()
+        .py_1()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_size(theme.text(Text::Small))
+        .text_color(theme.popover_foreground)
+        .child(text)
+}
+
+/// Opens the tooltip in a window of its own when its window shows them so, and returns the view
+/// that stands in for it there.
+fn floated(
+    text: &SharedString,
+    raw: bool,
+    host: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyView> {
+    let open = cx
+        .try_global::<Floating>()
+        .filter(|floating| floating.window == window.window_handle().window_id())?
+        .open
+        .clone();
+    let text = match raw {
+        true => text.clone(),
+        false => i18n::lookup(text, None),
+    };
+    let on_screen = Bounds::new(window.bounds().origin + host.origin, host.size);
+    let close = open(text, on_screen, window, cx)?;
+    let stand = cx.new(|cx: &mut Context<Stand>| {
+        cx.on_release(move |_, cx| close(cx)).detach();
+        Stand
+    });
+    Some(stand.into())
+}
+
 /// Wires a tooltip into `element`. A perched tooltip also lays a recorder over the element so
 /// the tooltip knows where the element stood, and a following one drops the hover delay.
 fn attach<E>(element: E, text: SharedString, raw: bool, perch: Perch) -> E
@@ -398,6 +474,9 @@ where
                     let host = host.get().unwrap_or_else(|| {
                         Bounds::new(window.mouse_position(), Default::default())
                     });
+                    if let Some(stand) = floated(&text, raw, host, window, cx) {
+                        return stand;
+                    }
                     cx.new(|_| Tooltip {
                         text,
                         raw,
