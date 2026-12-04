@@ -6,15 +6,16 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Font, MouseMoveEvent, Pixels, PlatformInput, Point,
-    SharedString, Size, Task, Window, canvas, div, px, relative, rems,
+    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, canvas, div, point, px, relative, rems, size,
 };
 use i18n::t;
 use input::ToggleMiniPlayer;
-use state::{Playback, Sonora};
+use state::{Playback, SideTab, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Motion, Motioned as _, ScrubberState, clock, tabular};
 
-use crate::chrome::Timeline;
 use crate::chrome::player_bar::{LINE_DROP, MINIMAL_GAP};
+use crate::chrome::{Aside, SidebarRight, Timeline};
 use crate::shared::adaptive::Adaptive;
 use crate::shared::transport::{like, moved, next, previous, repeat, shuffle, toggle};
 use crate::shared::volume::{RisingVolume, VolumeHost, volume_slider};
@@ -31,6 +32,8 @@ const SKIP_GLYPH: Pixels = px(18.);
 const PLAY_GLYPH: Pixels = px(22.);
 /// The cover's edge in pads, as tall as the strip holds over its progress line.
 const COVER_PADS: f32 = 2.;
+/// How much of the screen's height below the bar the lyrics or queue panel takes.
+const PANEL_SHARE: f32 = 0.6;
 /// How a tooltip's bubble fades in as its window shows and out before its window closes.
 const TIP_FADE: Motion = Motion::Base;
 /// Where the bar tells gpui the pointer went once it has left the window: past its top-left
@@ -42,9 +45,9 @@ const OUTSIDE: Point<Pixels> = Point {
 
 /// The mini player: the whole window is one strip, docked along the top of the screen in place of
 /// the main window, laid out like the player bar's minimal row. The transport comes first,
-/// then the playing track's cover, title, heart and time over a thin progress line, and the volume,
-/// the button back to the full window and the close button end the strip. It drives playback
-/// through [`Playback`] like the player bar does.
+/// then the playing track's cover, title, heart and time over a thin progress line, and the lyrics
+/// and queue buttons, the volume, the button back to the full window and the close button end the
+/// strip. It drives playback through [`Playback`] like the player bar does.
 pub struct MiniBar {
     playback: Entity<Playback>,
     timeline: Entity<Timeline>,
@@ -52,6 +55,10 @@ pub struct MiniBar {
     volume: ScrubberState,
     over_volume: Option<f32>,
     rising: RisingVolume,
+    /// The lyrics or the queue, open below the bar.
+    panel: Option<Dropped>,
+    /// Where the lyrics and queue buttons stand in the bar, which the panel hangs from.
+    panel_buttons: Rc<Cell<Bounds<Pixels>>>,
     /// Colours the theme from the playing cover while the bar stands in for the main window,
     /// whose own went with it.
     _adaptive: Entity<Adaptive>,
@@ -72,8 +79,23 @@ impl MiniBar {
         let settings = Sonora::global(cx).settings.clone();
         let devices = Sonora::global(cx).devices.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings, |this, settings, cx| {
+            // Lyrics turned off take their panel with them.
+            let lyrics = this.panel.as_ref().map(|panel| panel.tab) == Some(SideTab::Lyrics);
+            if lyrics && !settings.read(cx).lyrics_enabled() {
+                this.close_panel(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        // The panel hangs from the bar, so it closes with it.
+        cx.on_release(|this, cx| {
+            if let Some(panel) = this.panel.take() {
+                panel.close(cx);
+            }
+        })
+        .detach();
         let timeline = cx.new(|cx| Timeline::new(playback.clone(), cx));
         // The slim line shut, thin and bare, its bubble resting on the thumb.
         timeline.update(cx, |timeline, cx| timeline.spread(Some(0.), true, cx));
@@ -86,6 +108,8 @@ impl MiniBar {
             volume: ScrubberState::new("volume"),
             over_volume: None,
             rising: RisingVolume::new("volume-rise"),
+            panel: None,
+            panel_buttons: Rc::default(),
             _adaptive: adaptive,
         }
     }
@@ -110,6 +134,133 @@ impl MiniBar {
             cx.notify();
         }
     }
+
+    /// The lyrics and queue buttons, as the player bar's minimal row has them, each lit while the
+    /// panel below the bar shows its tab. They record where they stand, for the panel to hang from.
+    fn panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        let shown = self.panel.as_ref().map(|panel| panel.tab);
+        let lyrics = Sonora::global(cx).settings.read(cx).lyrics_enabled();
+        let stands = self.panel_buttons.clone();
+        let button = |id: &'static str, icon: &'static str, hint: &'static str, tab: SideTab| {
+            panel_button(id, icon, shown == Some(tab), &theme)
+                .h_full()
+                .tooltip(hint)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.toggle_panel(tab, window, cx)),
+                )
+        };
+
+        div()
+            .relative()
+            .h_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .when(lyrics, |this| {
+                this.child(button(
+                    "mini-player-lyrics",
+                    "icons/mic-vocal.svg",
+                    "lyrics-title",
+                    SideTab::Lyrics,
+                ))
+            })
+            .child(button(
+                "mini-player-queue",
+                "icons/list-music.svg",
+                "queue-title",
+                SideTab::Queue,
+            ))
+            .child(
+                canvas(move |bounds, _, _| stands.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+    }
+
+    /// Drops the panel below the bar on `tab`, moves an open panel over to it, or closes the
+    /// panel when it already shows it.
+    fn toggle_panel(&mut self, tab: SideTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.panel.as_mut() else {
+            return self.open_panel(tab, window, cx);
+        };
+        if panel.tab == tab {
+            return self.close_panel(cx);
+        }
+        panel.tab = tab;
+        panel
+            .window
+            .update(cx, |panel, _, cx| {
+                panel.aside.update(cx, |aside, cx| aside.show(tab, cx))
+            })
+            .ok();
+        cx.notify();
+    }
+
+    /// Opens the panel on `tab` in a window of its own, hanging from the bar with its right edge
+    /// under the queue button's, as wide as the sidebar the main window shows it in.
+    fn open_panel(&mut self, tab: SideTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(display) = window.display(cx) else {
+            return;
+        };
+        let (screen, bar) = (display.bounds(), window.bounds());
+        let width = SidebarRight::chosen_width(cx);
+        let right = bar.left() + self.panel_buttons.get().right();
+        let top = bar.bottom();
+        let bounds = Bounds::new(
+            point((right - width).max(screen.left()), top),
+            size(width, (screen.bottom() - top) * PANEL_SHARE),
+        );
+        let playback = self.playback.clone();
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                display_id: Some(display.id()),
+                titlebar: None,
+                focus: false,
+                kind: WindowKind::PopUp,
+                is_movable: false,
+                is_resizable: false,
+                is_minimizable: false,
+                ..Default::default()
+            },
+            |window, cx| {
+                window.set_rem_size(cx.theme().font_size);
+                cx.new(|cx| MiniPanel::new(playback, tab, cx))
+            },
+        );
+        let panel = match opened {
+            Ok(panel) => panel,
+            Err(error) => return log::error!("mini player: cannot open the panel: {error:#}"),
+        };
+        let id = panel.window_id();
+        let this = cx.weak_entity();
+        let closed = cx.on_window_closed(move |cx, closed| {
+            if closed != id {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.panel = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.panel = Some(Dropped {
+            tab,
+            window: panel,
+            closed,
+        });
+        cx.notify();
+    }
+
+    /// Closes the panel below the bar, if one is open.
+    fn close_panel(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = self.panel.take() {
+            panel.close(cx);
+            cx.notify();
+        }
+    }
 }
 
 impl Render for MiniBar {
@@ -122,22 +273,7 @@ impl Render for MiniBar {
         // reaches below the line, past the window's edge, so the box is set this far above the
         // bottom for the line to run along it.
         let line_box = theme.metrics.pad * (LINE_DROP + LINE_LIFT);
-        // gpui on Windows hears the pointer leave the window, and redraws for it, but goes on
-        // placing it where it last saw it inside, so whatever stood there stays hovered: a
-        // button's highlight, its tooltip, a bubble. A move past the window tells them all. A drag
-        // holds the pointer to the window, so it is left alone.
-        let viewport = Bounds::new(Point::default(), window.viewport_size());
-        let stale = viewport.contains(&window.mouse_position()) && !window.is_window_hovered();
-        if stale && !cx.has_active_drag() {
-            window.defer(cx, |window, cx| {
-                let away = MouseMoveEvent {
-                    position: OUTSIDE,
-                    pressed_button: None,
-                    modifiers: window.modifiers(),
-                };
-                window.dispatch_event(PlatformInput::MouseMove(away), cx);
-            });
-        }
+        forget_stale_hover(window, cx);
 
         div()
             .id("mini-bar")
@@ -212,8 +348,9 @@ impl Render for MiniBar {
                             .child(self.timeline.clone()),
                     ),
             )
-            // The volume and the way back to the full window end the strip, as the volume and
-            // the fullscreen button end the minimal row, with the close button after them the way
+            // The lyrics and queue buttons, the volume and the way back to the full window end the
+            // strip, as they and the fullscreen button end the minimal row, with the close button
+            // after them the way
             // a title bar ends. The slider lies beside its button, since one rising from it would
             // leave the top of the screen. The strip's own padding keeps the screen's corner
             // clear, so a pointer flung there to close a maximised window stops no music.
@@ -224,6 +361,7 @@ impl Render for MiniBar {
                     .flex_none()
                     .items_center()
                     .gap_2()
+                    .child(self.panel_buttons(cx))
                     .child(
                         volume_slider(
                             &self.volume,
@@ -271,6 +409,61 @@ impl Render for MiniBar {
                             ),
                     ),
             )
+    }
+}
+
+/// The lyrics or the queue, dropped below the bar in a window of its own since the bar has no
+/// room for them. It shows the same view the main window's sidebar does.
+struct MiniPanel {
+    aside: Entity<Aside>,
+}
+
+/// The panel open below the bar and the tab it shows. The bar forgets it once its window closes
+/// some other way than through [`Dropped::close`].
+struct Dropped {
+    tab: SideTab,
+    window: WindowHandle<MiniPanel>,
+    /// Clears the bar's panel once the window has closed.
+    closed: Subscription,
+}
+
+impl Dropped {
+    /// Closes the panel's window. The watch on it goes first: gpui runs it as the window goes,
+    /// while the bar that asked for the close is still being updated, and updating the bar again
+    /// from there panics.
+    fn close(self, cx: &mut App) {
+        drop(self.closed);
+        self.window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+}
+
+impl MiniPanel {
+    fn new(playback: Entity<Playback>, tab: SideTab, cx: &mut Context<Self>) -> Self {
+        let queue = Sonora::global(cx).queue.clone();
+        let aside = cx.new(|cx| Aside::new(queue, playback, tab, cx));
+        aside.update(cx, |aside, _| aside.alone());
+        Self { aside }
+    }
+}
+
+impl Render for MiniPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        window.set_rem_size(theme.font_size);
+        forget_stale_hover(window, cx);
+        // It hangs from the bar, whose own border draws its top edge.
+        div()
+            .size_full()
+            .font(font(cx))
+            .bg(theme.sidebar)
+            .text_color(theme.foreground)
+            .border_l_1()
+            .border_r_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(self.aside.clone())
     }
 }
 
@@ -411,6 +604,26 @@ impl Render for Clock {
     }
 }
 
+/// Clears what gpui still holds hovered once the pointer has left the window. gpui on Windows
+/// hears the pointer leave, and redraws for it, but goes on placing it where it last saw it
+/// inside, so whatever stood there stays hovered: a button's highlight, its tooltip, a bubble. A
+/// move past the window tells them all. A drag holds the pointer to the window, so it is left alone.
+fn forget_stale_hover(window: &mut Window, cx: &mut App) {
+    let viewport = Bounds::new(Point::default(), window.viewport_size());
+    let stale = viewport.contains(&window.mouse_position()) && !window.is_window_hovered();
+    if !stale || cx.has_active_drag() {
+        return;
+    }
+    window.defer(cx, |window, cx| {
+        let away = MouseMoveEvent {
+            position: OUTSIDE,
+            pressed_button: None,
+            modifiers: window.modifiers(),
+        };
+        window.dispatch_event(PlatformInput::MouseMove(away), cx);
+    });
+}
+
 /// The face the app's text is set in, which each of the mini player's windows sets for itself.
 fn font(cx: &App) -> Font {
     crate::root::ui_font(
@@ -473,4 +686,23 @@ fn now_playing(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &A
             )
         })
         .into_any_element()
+}
+
+/// A button that opens a side panel, the lyrics or the queue, lit while `showing` it. The caller
+/// adds the tooltip and what a click does.
+pub(crate) fn panel_button(
+    id: &'static str,
+    icon: &'static str,
+    showing: bool,
+    theme: &ui::Theme,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(icon)
+        .selected(showing)
+        .tint(match showing {
+            true => theme.foreground,
+            false => theme.muted_foreground,
+        })
 }
