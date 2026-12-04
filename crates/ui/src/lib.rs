@@ -144,7 +144,7 @@ pub use scrollbar::{
     Scrollbar, cancel_middle_scroll, release_middle_scroll, scrolled, update_middle_scroll,
 };
 pub use scroller::{Scroller, middle_scroll, perch_room, perched, return_to, return_top};
-pub use scrubber::{Scrubber, ScrubberState};
+pub use scrubber::{Scrubber, ScrubberState, bubble_pill, fade_bubble};
 pub use separator::Separator;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
@@ -169,7 +169,10 @@ pub use theme::{
 pub use themed::Themed;
 pub use time::{clock, runtime, tabular};
 pub use toast::Toast;
-pub use tooltip::{Perch, Tipped, Tooltip};
+pub use tooltip::{
+    CloseTip, OFFSET as TOOLTIP_OFFSET, Perch, Tipped, Tooltip, bubble as tooltip_bubble,
+    float_tooltips,
+};
 pub use traffic_light_controls::TrafficLightControls;
 pub use unfold::{Cascade, Unfold};
 pub use vacancy::Vacancy;

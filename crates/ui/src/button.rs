@@ -104,6 +104,8 @@ pub struct Button {
     /// stands for.
     aside: Option<AnyElement>,
     trailing: Option<SharedString>,
+    /// How big the icon draws, 16 pixels unless the caller asks otherwise.
+    icon_size: Pixels,
     variant: Variant,
     small: bool,
     /// Whether the button stands as tall as a text field, as the answers of a dialog do.
@@ -157,6 +159,7 @@ impl Button {
             detail: None,
             aside: None,
             trailing: None,
+            icon_size: ICON,
             variant: Variant::Ghost,
             small: false,
             large: false,
@@ -227,6 +230,13 @@ impl Button {
 
     pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
         self.icon = Some(path.into());
+        self
+    }
+
+    /// Draws the icon `size` across rather than the usual 16 pixels, for a button that has to
+    /// stand out among its neighbours without growing its box.
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = size;
         self
     }
 
@@ -491,6 +501,7 @@ impl RenderOnce for Button {
             detail,
             aside,
             trailing,
+            icon_size,
             variant,
             small,
             large,
@@ -687,7 +698,7 @@ impl RenderOnce for Button {
             let label =
                 window.with_text_style(Some(text), |window| text_width(label.clone(), window));
             let parts = [
-                icon.as_ref().map(|_| ICON),
+                icon.as_ref().map(|_| icon_size),
                 Some(label.ceil()),
                 trailing.as_ref().map(|_| ICON),
             ];
@@ -883,6 +894,7 @@ impl RenderOnce for Button {
                         };
                         let left = 1. - moved;
                         let coming = glyph(
+                            icon_size,
                             path.clone(),
                             tinted(moved * moved),
                             turn,
@@ -890,6 +902,7 @@ impl RenderOnce for Button {
                             travel * (moved - 1.),
                         );
                         let going = glyph(
+                            icon_size,
                             path,
                             tinted(left * left),
                             turn,
@@ -900,7 +913,7 @@ impl RenderOnce for Button {
                             div()
                                 .relative()
                                 .flex_none()
-                                .size(ICON)
+                                .size(icon_size)
                                 .child(coming)
                                 .child(going.absolute().top_0().left_0()),
                         )
@@ -910,15 +923,15 @@ impl RenderOnce for Button {
                         // one of the two is always whole.
                         let (shown, gone) = match blend {
                             true => (
-                                glyph(path, tinted(pop * 2.), turn, 1., still),
+                                glyph(icon_size, path, tinted(pop * 2.), turn, 1., still),
                                 leaving.map(|(old, left)| {
-                                    glyph(old, tinted(left * 2.), turn, 1., still)
+                                    glyph(icon_size, old, tinted(left * 2.), turn, 1., still)
                                 }),
                             ),
                             false => (
-                                glyph(path, tinted(pop), turn, popped(pop), still),
+                                glyph(icon_size, path, tinted(pop), turn, popped(pop), still),
                                 leaving.map(|(old, left)| {
-                                    glyph(old, tinted(left), turn, popped(left), still)
+                                    glyph(icon_size, old, tinted(left), turn, popped(left), still)
                                 }),
                             ),
                         };
@@ -927,7 +940,7 @@ impl RenderOnce for Button {
                                 div()
                                     .relative()
                                     .flex_none()
-                                    .size(ICON)
+                                    .size(icon_size)
                                     .child(shown)
                                     .child(gone.absolute().top_0().left_0()),
                             ),
@@ -1090,10 +1103,17 @@ impl RenderOnce for Button {
 
 /// The button's icon in `color`, turned by `turn` of a full turn, drawn at `scale` of its size
 /// and moved `shift` sideways from its place.
-fn glyph(path: SharedString, color: Hsla, turn: f32, scale: f32, shift: Pixels) -> Svg {
+fn glyph(
+    across: Pixels,
+    path: SharedString,
+    color: Hsla,
+    turn: f32,
+    scale: f32,
+    shift: Pixels,
+) -> Svg {
     svg()
         .path(icons::path(path))
-        .size(ICON)
+        .size(across)
         .flex_none()
         .text_color(color)
         .with_transformation(

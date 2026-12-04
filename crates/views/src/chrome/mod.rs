@@ -22,7 +22,7 @@ pub(crate) mod tools;
 pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
 pub(crate) use members::Members;
-pub use mini_bar::MiniBar;
+pub use mini_bar::{BarTip, MiniBar};
 pub(crate) use notice::AppNotice;
 pub(crate) use output_picker::OutputPicker;
 pub(crate) use player_bar::{BarParts, COVER_GAP, Held, PlayerBar, Volume};

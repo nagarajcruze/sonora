@@ -1028,6 +1028,7 @@ impl FullscreenView {
                     self.over_volume,
                     self.volume.held,
                     width,
+                    false,
                     &self.playback,
                     cx,
                 ),

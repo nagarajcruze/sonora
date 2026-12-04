@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
+- The time bubble over the progress line and the volume bubble fade in and out instead of popping up.
 
 ### Fixed
 

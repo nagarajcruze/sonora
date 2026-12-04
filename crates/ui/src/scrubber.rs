@@ -1,17 +1,22 @@
 use crate::metrics::Text;
-use crate::theme::ActiveTheme as _;
+use crate::motion::{HoverFade, Motion};
+use crate::theme::{ActiveTheme as _, Theme};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, Render, SharedString, Stateful, StyleRefinement, Window, canvas,
-    div, px, relative,
+    Anchor, AnchoredPositionMode, App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Stateful,
+    StyleRefinement, Window, anchored, canvas, div, point, px, relative,
 };
 
 const TRACK: f32 = 0.5;
 const THUMB: f32 = 1.5;
+/// How much thicker than the line a thumb has to stand to be drawn at all. A thumb no thicker is
+/// only the fill's own rounded end.
+const FLUSH: Pixels = px(0.5);
 const HIT: f32 = 3.;
 const BUBBLE: f32 = 7.;
 /// How far the bubble stands off the track unless `lift` says otherwise.
@@ -39,6 +44,13 @@ fn hit(pad: Pixels) -> Pixels {
 #[derive(Clone)]
 struct Grab(SharedString);
 
+/// Where a bubble last stood and what it read, and how far it has faded, so it fades out as it
+/// last read once it goes.
+struct Lingering {
+    fade: HoverFade,
+    last: Option<(f32, SharedString)>,
+}
+
 impl Render for Grab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
@@ -48,6 +60,9 @@ impl Render for Grab {
 pub struct ScrubberState {
     id: SharedString,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// How far in from either end the thumb's middle stops, as last drawn: half the thumb, or
+    /// nothing when it is not drawn. Before the first paint, half the full thumb.
+    margin: Rc<Cell<Option<Pixels>>>,
 }
 
 impl ScrubberState {
@@ -55,6 +70,7 @@ impl ScrubberState {
         Self {
             id: id.into(),
             bounds: Rc::new(Cell::new(Bounds::default())),
+            margin: Rc::default(),
         }
     }
 
@@ -68,27 +84,31 @@ impl ScrubberState {
     /// How far the thumb of a horizontal scrubber moves from one end to the other, as last
     /// drawn. It is zero before the first paint.
     pub fn travel(&self, pad: Pixels) -> Pixels {
-        (self.bounds.get().size.width - thumb(pad)).max(px(0.))
+        (self.bounds.get().size.width - self.margin(pad) * 2.).max(px(0.))
+    }
+
+    /// How far in from either end the thumb's middle stops.
+    fn margin(&self, pad: Pixels) -> Pixels {
+        self.margin.get().unwrap_or_else(|| thumb(pad) / 2.)
     }
 
     fn fraction_at(&self, x: Pixels, pad: Pixels) -> f32 {
         let bounds = self.bounds.get();
-        let pin = thumb(pad);
         let travel = self.travel(pad);
         if travel <= px(0.) {
             return 0.;
         }
-        ((x - bounds.origin.x - pin / 2.) / travel).clamp(0., 1.)
+        ((x - bounds.origin.x - self.margin(pad)) / travel).clamp(0., 1.)
     }
 
     fn climb_at(&self, y: Pixels, pad: Pixels) -> f32 {
         let bounds = self.bounds.get();
-        let pin = thumb(pad);
-        let travel = bounds.size.height - pin;
+        let margin = self.margin(pad);
+        let travel = bounds.size.height - margin * 2.;
         if travel <= px(0.) {
             return 0.;
         }
-        1. - ((y - bounds.origin.y - pin / 2.) / travel).clamp(0., 1.)
+        1. - ((y - bounds.origin.y - margin) / travel).clamp(0., 1.)
     }
 }
 
@@ -97,6 +117,7 @@ pub struct Scrubber {
     base: Stateful<Div>,
     id: SharedString,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    margin: Rc<Cell<Option<Pixels>>>,
     fraction: f32,
     filled: Hsla,
     empty: Hsla,
@@ -130,6 +151,7 @@ impl Scrubber {
             base: div().id(ElementId::Name(state.id.clone())),
             id: state.id.clone(),
             bounds: state.bounds.clone(),
+            margin: state.margin.clone(),
             fraction: fraction.clamp(0., 1.),
             filled: gpui::white(),
             empty: gpui::black(),
@@ -265,20 +287,17 @@ impl Styled for Scrubber {
 }
 
 impl RenderOnce for Scrubber {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pad = cx.theme().metrics.pad;
         let pin = thumb(pad);
         let reach = hit(pad);
-        let bubble_width = px((pad / px(1.) * BUBBLE).round());
-        let popover = cx.theme().popover;
-        let popover_border = cx.theme().border;
-        let popover_text = cx.theme().popover_foreground;
-        let text_size = cx.theme().text(Text::Tiny);
+        let theme = *cx.theme();
 
         let Self {
             mut base,
             id,
             bounds,
+            margin,
             fraction,
             filled,
             empty,
@@ -297,6 +316,7 @@ impl RenderOnce for Scrubber {
             on_move,
             on_release,
         } = self;
+        let bubble = fade_bubble(id.clone(), bubble, window, cx);
         let line = track(pad) * thickness;
         let layered = off_grid && thumb_scale != 1.;
         let dot = match layered {
@@ -316,9 +336,21 @@ impl RenderOnce for Scrubber {
         // to leave it, not only the root.
         let lay = move |node: Div| node.when(off_grid, |node| node.pixel_snap(false));
 
+        // The thumb's middle stops half the thumb as drawn in from either end, so the fill that
+        // runs to it is empty at the start and full at the end. A thumb no thicker than the line
+        // is not drawn and keeps no margin, which leaves a slim line bare before it has begun.
+        let shown = pin * thumb_scale.min(1.);
+        let knobbed = enabled && shown > line + FLUSH;
+        let inset = match knobbed {
+            true => shown / 2.,
+            false => Pixels::ZERO,
+        };
+        margin.set(Some(inset));
+
         let state = Rc::new(ScrubberState {
             id: id.clone(),
             bounds: bounds.clone(),
+            margin,
         });
         let on_move = on_move.map(Rc::new);
         let on_release = on_release.map(Rc::new);
@@ -374,11 +406,6 @@ impl RenderOnce for Scrubber {
             }
         };
 
-        let inset = match enabled {
-            true => pin / 2.,
-            false => Pixels::ZERO,
-        };
-
         let ranges: Vec<_> = ranges
             .into_iter()
             .flat_map(|(start, end, color)| {
@@ -428,7 +455,7 @@ impl RenderOnce for Scrubber {
                                 .rounded_full()
                                 .bg(color)
                         }))
-                        .when(enabled, |this| {
+                        .when(knobbed, |this| {
                             this.child(knob(
                                 lay(div())
                                     .absolute()
@@ -437,7 +464,7 @@ impl RenderOnce for Scrubber {
                                     .mb(Pixels::ZERO - dot / 2.),
                             ))
                         })
-                        .when_some(bubble, |this, (at, text)| {
+                        .when_some(bubble, |this, (at, text, opacity)| {
                             this.child(
                                 div()
                                     .absolute()
@@ -453,18 +480,7 @@ impl RenderOnce for Scrubber {
                                     .h(pin)
                                     .flex()
                                     .items_center()
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .rounded_md()
-                                            .bg(popover)
-                                            .border_1()
-                                            .border_color(popover_border)
-                                            .text_color(popover_text)
-                                            .text_size(text_size)
-                                            .whitespace_nowrap()
-                                            .child(text),
-                                    ),
+                                    .child(bubble_pill(text, &theme).opacity(opacity)),
                             )
                         }),
                 ),
@@ -502,7 +518,7 @@ impl RenderOnce for Scrubber {
                                 .rounded_full()
                                 .bg(color)
                         }))
-                        .when(enabled, |this| {
+                        .when(knobbed, |this| {
                             this.child(knob(
                                 lay(div())
                                     .absolute()
@@ -511,33 +527,23 @@ impl RenderOnce for Scrubber {
                                     .ml(Pixels::ZERO - dot / 2.),
                             ))
                         })
-                        .when_some(bubble, |this, (at, text)| {
+                        .when_some(bubble, |this, (at, text, opacity)| {
+                            // Centred over its spot on the line, and slid back inside the window
+                            // wherever it would spill past an edge: at the ends of a line that
+                            // runs to the window's edge, or over a row too short to hold it.
+                            let (anchor, y) = match lift >= Pixels::ZERO {
+                                true => (Anchor::BottomCenter, line - lift),
+                                false => (Anchor::TopCenter, Pixels::ZERO - lift),
+                            };
                             this.child(
-                                div()
-                                    .absolute()
-                                    .map(|this| {
-                                        if lift >= Pixels::ZERO {
-                                            this.bottom(lift)
-                                        } else {
-                                            this.top(Pixels::ZERO - lift)
-                                        }
-                                    })
-                                    .left(relative(at))
-                                    .ml(Pixels::ZERO - bubble_width / 2.)
-                                    .w(bubble_width)
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .rounded_md()
-                                            .bg(popover)
-                                            .border_1()
-                                            .border_color(popover_border)
-                                            .text_color(popover_text)
-                                            .text_size(text_size)
-                                            .child(text),
-                                    ),
+                                div().absolute().top_0().left(relative(at)).child(
+                                    anchored()
+                                        .position_mode(AnchoredPositionMode::Local)
+                                        .position(point(Pixels::ZERO, y))
+                                        .anchor(anchor)
+                                        .snap_to_window()
+                                        .child(bubble_pill(text, &theme).opacity(opacity)),
+                                ),
                             )
                         }),
                 ),
@@ -592,6 +598,49 @@ impl RenderOnce for Scrubber {
         scrubber.style().refine(&overrides);
         scrubber
     }
+}
+
+/// The bubble to draw this frame and how opaque to draw it: `shown` as it fades in, or the last
+/// bubble shown, where it stood, as it fades out once `shown` is gone. `id` keys what it
+/// remembers, so keep it stable across frames and unique among its siblings.
+pub fn fade_bubble(
+    id: impl Into<ElementId>,
+    shown: Option<(f32, SharedString)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(f32, SharedString, f32)> {
+    let key = ElementId::NamedChild(Arc::new(id.into()), "bubble".into());
+    let state = window.use_keyed_state(key, cx, |_, _| Lingering {
+        fade: HoverFade::new(Motion::Base.span()),
+        last: None,
+    });
+    state.update(cx, |state, cx| {
+        state.fade.set(shown.is_some());
+        if shown.is_some() {
+            state.last = shown;
+        }
+        let opacity = state.fade.level(window, cx);
+        state
+            .last
+            .clone()
+            .filter(|_| opacity > 0.)
+            .map(|(at, text)| (at, text, opacity))
+    })
+}
+
+/// The pill a scrubber shows its value in over the thumb, for anything that shows a scrubber's
+/// value in the same way somewhere else.
+pub fn bubble_pill(text: SharedString, theme: &Theme) -> Div {
+    div()
+        .px_1p5()
+        .rounded_md()
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.border)
+        .text_color(theme.popover_foreground)
+        .text_size(theme.text(Text::Tiny))
+        .whitespace_nowrap()
+        .child(text)
 }
 
 #[cfg(test)]

@@ -61,8 +61,9 @@ const TRANSPORT_GAP: f32 = 0.5;
 const WING_GAP: f32 = 0.75;
 /// The stacked bar's `gap_2` between its two rows, in rems.
 const STACK_GAP: f32 = 0.5;
-/// The minimal row's `gap_5` between its transport, its middle and its tools, in rems.
-const MINIMAL_GAP: f32 = 1.25;
+/// The minimal row's `gap_5` between its transport, its middle and its tools, in rems. The mini
+/// player spaces its own three groups by it too.
+pub(crate) const MINIMAL_GAP: f32 = 1.25;
 /// The least the minimal row's middle keeps for the cover and the title beside it, as a share
 /// of the cover metric.
 const MINIMAL_MIDDLE: f32 = 1.3;
@@ -298,6 +299,7 @@ impl PlayerBar {
                 self.over_volume,
                 self.rising.held,
                 width,
+                false,
                 &self.playback,
                 cx,
             )

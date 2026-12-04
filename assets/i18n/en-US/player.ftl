@@ -31,6 +31,7 @@ player-fullscreen = Now playing
 player-fullscreen-leave = Leave Now playing
 mini-player = Mini player
 mini-player-leave = Back to the full window
+mini-player-close = Close and keep playing
 mini-player-time = { $elapsed } / { $total }
 player-time-left = -{ $time }
 player-time-left-spoken = { $time } left
