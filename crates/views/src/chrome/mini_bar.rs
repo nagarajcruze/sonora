@@ -10,13 +10,15 @@ use gpui::{
     WindowOptions, canvas, div, point, px, relative, rems, size,
 };
 use i18n::t;
-use input::ToggleMiniPlayer;
+use input::{LeaveMiniPlayer, ToggleMiniPlayer};
+use router::NavigationEvent;
 use state::{Playback, SideTab, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Motion, Motioned as _, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::{LINE_DROP, MINIMAL_GAP, panel_button};
 use crate::chrome::{Aside, SidebarRight, Timeline};
 use crate::shared::adaptive::Adaptive;
+use crate::shared::confirm::Confirm;
 use crate::shared::transport::{like, moved, next, previous, repeat, shuffle, toggle};
 use crate::shared::volume::{RisingVolume, VolumeHost, volume_slider};
 
@@ -78,7 +80,12 @@ impl MiniBar {
     pub fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
         let settings = Sonora::global(cx).settings.clone();
         let devices = Sonora::global(cx).devices.clone();
+        // The heart reads the library and the skip buttons the queue, as the player bar's do.
+        let library = Sonora::global(cx).library.clone();
+        let queue = Sonora::global(cx).queue.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings, |this, settings, cx| {
             // Lyrics turned off take their panel with them.
             let lyrics = this.panel.as_ref().map(|panel| panel.tab) == Some(SideTab::Lyrics);
@@ -89,6 +96,20 @@ impl MiniBar {
         })
         .detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        // A page or a question the panel's menus open shows in the main window, so it comes back.
+        // shortcut: a menu item leading to the page the main window already shows moves nothing
+        // and brings nothing back; watch the menus' clicks if that turns out to matter.
+        cx.subscribe(&router::trail(cx), |_, _, _: &NavigationEvent, cx| {
+            leave(cx)
+        })
+        .detach();
+        let confirm = Confirm::entity(cx);
+        cx.observe(&confirm, |_, confirm, cx| {
+            if confirm.read(cx).asking() {
+                leave(cx);
+            }
+        })
+        .detach();
         // The panel hangs from the bar, so it closes with it.
         cx.on_release(|this, cx| {
             if let Some(panel) = this.panel.take() {
@@ -240,11 +261,19 @@ impl MiniBar {
             if closed != id {
                 return;
             }
-            this.update(cx, |this, cx| {
-                this.panel = None;
-                cx.notify();
-            })
-            .ok();
+            // gpui runs this as the window goes, maybe while the bar is being updated, and
+            // updating it again from there panics, so the bar forgets the panel just after.
+            let this = this.clone();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| {
+                    // A new panel may have opened in between, which stays.
+                    if this.panel.as_ref().map(|panel| panel.window.window_id()) == Some(id) {
+                        this.panel = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            });
         });
         self.panel = Some(Dropped {
             tab,
@@ -428,9 +457,8 @@ struct Dropped {
 }
 
 impl Dropped {
-    /// Closes the panel's window. The watch on it goes first: gpui runs it as the window goes,
-    /// while the bar that asked for the close is still being updated, and updating the bar again
-    /// from there panics.
+    /// Closes the panel's window. The watch on it goes first, since the bar that asked already
+    /// knows the panel is gone.
     fn close(self, cx: &mut App) {
         drop(self.closed);
         self.window
@@ -602,6 +630,12 @@ impl Render for Clock {
             .text_color(theme.muted_foreground)
             .when_some(text, |this, text| this.aria_value(text.clone()).child(text))
     }
+}
+
+/// Swaps the bar back for the main window once the click under way is done. An action dispatched
+/// from inside the panel's own click would find its window busy and go nowhere.
+fn leave(cx: &mut App) {
+    cx.defer(|cx| cx.dispatch_action(&LeaveMiniPlayer));
 }
 
 /// Clears what gpui still holds hovered once the pointer has left the window. gpui on Windows

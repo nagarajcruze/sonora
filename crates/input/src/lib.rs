@@ -46,6 +46,7 @@ actions!(
         SearchQueue,
         ShowMembers,
         ToggleMiniPlayer,
+        LeaveMiniPlayer,
         CloseWindow,
         MinimizeWindow,
         ZoomWindow,
