@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Font, MouseMoveEvent, Pixels, PlatformInput, Point,
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, canvas, div, point, px, relative, rems, size,
+    WindowOptions, canvas, deferred, div, point, px, relative, rems, size,
 };
 use i18n::t;
 use input::{LeaveMiniPlayer, ToggleMiniPlayer};
@@ -16,7 +16,7 @@ use state::{Playback, SideTab, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Motion, Motioned as _, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::{LINE_DROP, MINIMAL_GAP};
-use crate::chrome::{Aside, SidebarRight, Timeline};
+use crate::chrome::{Aside, SidebarRight, Timeline, ToastStack};
 use crate::shared::adaptive::Adaptive;
 use crate::shared::confirm::Confirm;
 use crate::shared::transport::{like, moved, next, previous, repeat, shuffle, toggle};
@@ -445,6 +445,8 @@ impl Render for MiniBar {
 /// room for them. It shows the same view the main window's sidebar does.
 struct MiniPanel {
     aside: Entity<Aside>,
+    /// The toasts its menus raise, such as a copied link's, which the main window would show.
+    toasts: Entity<ToastStack>,
 }
 
 /// The panel open below the bar and the tab it shows. The bar forgets it once its window closes
@@ -472,7 +474,8 @@ impl MiniPanel {
         let queue = Sonora::global(cx).queue.clone();
         let aside = cx.new(|cx| Aside::new(queue, playback, tab, cx));
         aside.update(cx, |aside, _| aside.alone());
-        Self { aside }
+        let toasts = cx.new(ToastStack::new);
+        Self { aside, toasts }
     }
 }
 
@@ -483,6 +486,7 @@ impl Render for MiniPanel {
         forget_stale_hover(window, cx);
         // It hangs from the bar, whose own border draws its top edge.
         div()
+            .relative()
             .size_full()
             .font(font(cx))
             .bg(theme.sidebar)
@@ -492,6 +496,16 @@ impl Render for MiniPanel {
             .border_b_1()
             .border_color(theme.border)
             .child(self.aside.clone())
+            // The stack rises from the panel's foot, the way it rises from the player bar's top
+            // in the main window, and draws over the queue and lyrics.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .child(deferred(self.toasts.clone())),
+            )
     }
 }
 
