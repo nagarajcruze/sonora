@@ -246,7 +246,10 @@ impl Element for ClippedText {
             tip.tooltip_id,
             &tip.hitbox,
             Some(DELAY),
-            move |host, _, cx| {
+            move |host, window, cx| {
+                if let Some(stand) = floated(&text, true, host, window, cx) {
+                    return stand;
+                }
                 let text = text.clone();
                 cx.new(|_| Tooltip {
                     text,

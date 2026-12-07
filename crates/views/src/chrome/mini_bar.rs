@@ -714,7 +714,7 @@ fn now_playing(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &A
                 .flex_none()
                 .max_w(relative(TITLE_SHARE))
                 .truncate()
-                .child(title),
+                .child(ui::ClippedText::new("text", title)),
         )
         .when(track.is_some(), |this| {
             this.child(like(track, playback, cx).h_full())
@@ -730,7 +730,7 @@ fn now_playing(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &A
                     .truncate()
                     .text_color(theme.muted_foreground)
                     .text_size(theme.text(ui::Text::Small))
-                    .child(artists),
+                    .child(ui::ClippedText::new("text", artists)),
             )
         })
         .into_any_element()
