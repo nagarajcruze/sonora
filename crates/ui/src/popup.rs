@@ -19,6 +19,7 @@ pub struct Popup {
     close: Option<Close>,
     above: bool,
     sticky: bool,
+    centered: bool,
 }
 
 impl Popup {
@@ -29,6 +30,7 @@ impl Popup {
             close: None,
             above: false,
             sticky: false,
+            centered: false,
         }
     }
 
@@ -46,6 +48,13 @@ impl Popup {
         self
     }
 
+    /// Centres the panel across the window at the pointer's height, for a window so narrow that
+    /// a panel beside the pointer would only be pushed against its right edge.
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+
     pub fn on_close(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
         self.close = Some(Box::new(handler));
         self
@@ -59,18 +68,26 @@ impl Styled for Popup {
 }
 
 impl RenderOnce for Popup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
             at,
             menu,
             close,
             above,
             sticky,
+            centered,
         } = self;
         let menu = menu.pressed_at(at);
         let (menu, nudge) = match above {
             true => (menu.above(), point(NUDGE, -NUDGE)),
             false => (menu, point(NUDGE, NUDGE)),
+        };
+        let (menu, place) = match centered {
+            true => (
+                menu.centered(),
+                point(window.viewport_size().width / 2., at.y + nudge.y),
+            ),
+            false => (menu, at + nudge),
         };
         let menu = match close {
             None => menu,
@@ -94,7 +111,7 @@ impl RenderOnce for Popup {
         };
 
         anchored()
-            .position(at + nudge)
+            .position(place)
             .snap_to_window_with_margin(MARGIN)
             .child(menu)
     }

@@ -1169,10 +1169,14 @@ impl Aside {
             track, position, ..
         } = self.context_menu.clone()?;
 
-        Some(
-            Popup::new(position, self.track_menu.for_track(&track, cx))
-                .on_close(cx.listener(|this, _, _, cx| this.dismiss_menu(cx))),
-        )
+        let popup = Popup::new(position, self.track_menu.for_track(&track, cx))
+            .on_close(cx.listener(|this, _, _, cx| this.dismiss_menu(cx)));
+        // The mini player's panel is too narrow for a menu beside the pointer, so it lines up
+        // with the toasts down the middle instead of pressing against the right edge.
+        Some(match self.alone {
+            true => popup.centered(),
+            false => popup,
+        })
     }
 
     /// The panel's title and, over this app's own queue, the controls that change it. They go

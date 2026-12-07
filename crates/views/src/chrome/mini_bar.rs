@@ -38,6 +38,9 @@ const COVER_PADS: f32 = 2.;
 const PANEL_SHARE: f32 = 0.6;
 /// How a tooltip's bubble fades in as its window shows and out before its window closes.
 const TIP_FADE: Motion = Motion::Base;
+/// The layer the panel's toasts draw in: above menus and their submenus, since the panel is so
+/// narrow that a menu covers the whole stack, and its tiles keep it open after a heart is picked.
+const TOAST_LAYER: usize = usize::MAX - 1;
 /// Where the bar tells gpui the pointer went once it has left the window: past its top-left
 /// corner, where nothing stands.
 const OUTSIDE: Point<Pixels> = Point {
@@ -497,14 +500,14 @@ impl Render for MiniPanel {
             .border_color(theme.border)
             .child(self.aside.clone())
             // The stack rises from the panel's foot, the way it rises from the player bar's top
-            // in the main window, and draws over the queue and lyrics.
+            // in the main window, and draws over the queue, the lyrics and any open menu.
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .child(deferred(self.toasts.clone())),
+                    .child(deferred(self.toasts.clone()).with_priority(TOAST_LAYER)),
             )
     }
 }

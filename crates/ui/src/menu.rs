@@ -645,6 +645,8 @@ pub struct Menu {
     trigger: Option<Trigger>,
     pressed: Option<MenuPress>,
     above: bool,
+    /// Hangs the panel from its top or bottom centre instead of a corner.
+    centered: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
 }
@@ -668,6 +670,7 @@ impl Menu {
             trigger: None,
             pressed: None,
             above: false,
+            centered: false,
             beside: None,
         }
     }
@@ -735,6 +738,14 @@ impl Menu {
     /// trigger already says which side to open on.
     pub(crate) fn above(mut self) -> Self {
         self.above = true;
+        self
+    }
+
+    /// Places the panel by the middle of its top edge, or of its bottom edge when it opens
+    /// above, rather than by a corner, for a menu centred in a window too narrow to stand beside
+    /// the pointer.
+    pub(crate) fn centered(mut self) -> Self {
+        self.centered = true;
         self
     }
 
@@ -846,6 +857,7 @@ impl RenderOnce for Menu {
             trigger,
             pressed,
             above,
+            centered,
             beside,
         } = self;
         let header = header.map(|header| header(pressed.clone()));
@@ -1294,11 +1306,13 @@ impl RenderOnce for Menu {
             (ceiling, _) => ceiling,
         };
         let right = overrides.inset.left.is_none() && overrides.inset.right.is_some();
-        let corner = match (right, above && trigger.is_none()) {
-            (true, false) => Anchor::TopRight,
-            (false, false) => Anchor::TopLeft,
-            (true, true) => Anchor::BottomRight,
-            (false, true) => Anchor::BottomLeft,
+        let corner = match (centered, right, above && trigger.is_none()) {
+            (true, _, false) => Anchor::TopCenter,
+            (true, _, true) => Anchor::BottomCenter,
+            (false, true, false) => Anchor::TopRight,
+            (false, false, false) => Anchor::TopLeft,
+            (false, true, true) => Anchor::BottomRight,
+            (false, false, true) => Anchor::BottomLeft,
         };
         let perch =
             trigger
