@@ -328,56 +328,93 @@ impl Render for MiniBar {
                     this.leave(cx);
                 }
             }))
-            // The bar is only a line of text tall, shorter than a small button, so its buttons
-            // take its height rather than their own.
+            // The transport and the song, the heart stood off from repeat as far as shuffle and
+            // repeat stand off from the skips, so the left of the bar steps evenly.
             .child(
                 div()
-                    .h_full()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    // The transport the player bar has, shuffle and repeat on either side.
-                    .child(shuffle(&self.playback, false, cx).h_full())
-                    .child(
-                        previous(&self.playback, false, cx)
-                            .icon_size(SKIP_GLYPH)
-                            .h_full(),
-                    )
-                    .child(
-                        toggle(&self.playback, false, false, cx)
-                            .icon_size(PLAY_GLYPH)
-                            .h_full(),
-                    )
-                    .child(
-                        next(&self.playback, false, cx)
-                            .icon_size(SKIP_GLYPH)
-                            .h_full(),
-                    )
-                    .child(repeat(&self.playback, false, cx).h_full()),
-            )
-            // The line runs under the track and its time alone, from the cover's edge to the time's
-            // last letter, as the minimal row's runs under its cover and title, since an end under
-            // a button would sit off the box its hover lights.
-            .child(
-                div()
-                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(now_playing(track.as_ref(), &self.playback, cx))
-                    .child(self.clock.clone())
+                    // The bar is only a line of text tall, shorter than a small button, so its
+                    // buttons take its height rather than their own.
                     .child(
                         div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(line_box)
-                            .child(self.timeline.clone()),
+                            .h_full()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            // The transport the player bar has, shuffle and repeat on either side
+                            // and set apart from the skips and play, which huddle as one cluster
+                            // between them. The gap stays under the one between the bar's groups,
+                            // so the transport reads as one group.
+                            .gap_3()
+                            .child(shuffle(&self.playback, false, cx).h_full())
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        previous(&self.playback, false, cx)
+                                            .icon_size(SKIP_GLYPH)
+                                            .h_full(),
+                                    )
+                                    .child(
+                                        toggle(&self.playback, false, false, cx)
+                                            .icon_size(PLAY_GLYPH)
+                                            .h_full(),
+                                    )
+                                    .child(
+                                        next(&self.playback, false, cx)
+                                            .icon_size(SKIP_GLYPH)
+                                            .h_full(),
+                                    ),
+                            )
+                            .child(repeat(&self.playback, false, cx).h_full()),
+                    )
+                    // The song: its heart, then the track and its time with the line under them
+                    // alone, from the cover's edge to the time's last letter, as the minimal row's
+                    // runs under its cover and title. The heart stands outside the line's box,
+                    // since the line's hit area would take its clicks, and an end under a button
+                    // would sit off the box its hover lights. It is sized like shuffle and repeat
+                    // and kept as close to the cover as the skips are to each other, so it reads
+                    // as part of the song.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(track.is_some(), |this| {
+                                this.child(like(track.as_ref(), &self.playback, cx).h_full())
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(now_playing(track.as_ref(), cx))
+                                    .child(self.clock.clone())
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .bottom_0()
+                                            .h(line_box)
+                                            .child(self.timeline.clone()),
+                                    ),
+                            ),
                     ),
             )
             // The lyrics and queue buttons, the volume and the way back to the full window end the
@@ -683,10 +720,11 @@ fn font(cx: &App) -> Font {
     )
 }
 
-/// The playing track on one line: its cover, the title with its heart beside it, as the player
-/// bar has it, then its artists in the muted colour. The title takes what it needs up to its share
-/// and the artists truncate first.
-fn now_playing(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &App) -> AnyElement {
+/// The playing track on one line: its cover, the title, then its artists in the muted colour. Its
+/// heart stands before the cover, outside this, rather than after the title as the player bar
+/// has it, so it stays put however long the title is. The title takes what it needs up to its
+/// share and the artists truncate first.
+fn now_playing(track: Option<&music::Track>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (title, artists) = match track {
         Some(track) => (
@@ -719,9 +757,6 @@ fn now_playing(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &A
                 .truncate()
                 .child(ui::ClippedText::new("text", title)),
         )
-        .when(track.is_some(), |this| {
-            this.child(like(track, playback, cx).h_full())
-        })
         .when_some(artists, |this, artists| {
             this.child(
                 div()
